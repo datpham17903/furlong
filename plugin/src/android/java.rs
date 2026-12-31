@@ -41,11 +41,12 @@ impl Layer {
     }
 
     /// Shows or hides the surface and the round button.
-    pub fn show(&self, visible: bool, button: bool) {
+    pub fn show(&self, visible: bool, button: bool, size: f32) {
         let Ok(mut env) = self.vm.get_env() else { return };
-        let arguments = [JValue::Bool(visible.into()), JValue::Bool(button.into())];
+        let (visible, button) = (JValue::Bool(visible.into()), JValue::Bool(button.into()));
+        let arguments = [visible, button, JValue::Float(size)];
         let class = <&JClass>::from(self.class.as_obj());
-        if env.call_static_method(class, "show", "(ZZ)V", &arguments).is_err() {
+        if env.call_static_method(class, "show", "(ZZF)V", &arguments).is_err() {
             let _ = env.exception_clear();
         }
     }

@@ -170,6 +170,10 @@ impl Overlay {
         }
         clock::ask(|| SHARED.post_tick());
         self.app.set_clock(clock::current());
+        if crate::take_reset() {
+            self.app.reset_layout();
+            SHARED.release_all();
+        }
         if SHARED.take_hud_toggle() {
             self.app.toggle_hud();
             SHARED.release_all();

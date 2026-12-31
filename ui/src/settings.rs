@@ -34,6 +34,12 @@ pub struct Settings {
     pub ui_scale: f32,
     /// Show the round button on phones.
     pub button: bool,
+    /// Its size, as a share of the usual one.
+    pub button_size: f32,
+    /// Where the player has put the window, for a sideways and an upright screen:
+    /// left, top, width and height as shares of the screen.
+    pub window_wide: Option<[f32; 4]>,
+    pub window_tall: Option<[f32; 4]>,
     pub hud: HudSettings,
     pub replay: ReplaySettings,
     pub graph: GraphSettings,
@@ -51,6 +57,9 @@ impl Default for Settings {
             notify: true,
             ui_scale: 1.0,
             button: true,
+            button_size: 1.0,
+            window_wide: None,
+            window_tall: None,
             hud: HudSettings::default(),
             replay: ReplaySettings::default(),
             graph: GraphSettings::default(),
@@ -243,7 +252,8 @@ impl Default for GraphSettings {
     }
 }
 
-pub const UI_SCALE: std::ops::RangeInclusive<f32> = 0.6..=2.5;
+pub const UI_SCALE: std::ops::RangeInclusive<f32> = 0.5..=2.5;
+pub const BUTTON_SIZE: std::ops::RangeInclusive<f32> = 0.5..=2.0;
 
 /// Keys offered for opening the window.
 pub const KEYS: [(u16, &str); 19] = [
@@ -273,22 +283,37 @@ pub fn key_name(key: u16) -> &'static str {
 }
 
 impl Settings {
+    /// What a new player starts with.
+    pub fn usual(platform: Platform) -> Self {
+        let mut settings = Self::default();
+        if platform == Platform::Phone {
+            settings.hud.size = 0.85;
+        }
+        settings
+    }
+
     /// Settings from `folder`, or the defaults if there are none.
     pub fn load(folder: &Path, platform: Platform) -> Self {
         let text = std::fs::read_to_string(folder.join(FILE_NAME)).unwrap_or_default();
-        let mut settings: Settings = serde_json::from_str(&text).unwrap_or_else(|_| {
-            let mut settings = Settings::default();
-            if platform == Platform::Phone {
-                settings.hud.size = 0.85;
-            }
-            settings
-        });
+        let mut settings: Settings =
+            serde_json::from_str(&text).unwrap_or_else(|_| Settings::usual(platform));
         if !settings.ui_scale.is_finite() {
             settings.ui_scale = 1.0;
         }
         settings.ui_scale = settings.ui_scale.clamp(*UI_SCALE.start(), *UI_SCALE.end());
         if !settings.replay.camera.is_finite() {
             settings.replay.camera = 80.0;
+        }
+        if !settings.button_size.is_finite() {
+            settings.button_size = 1.0;
+        }
+        settings.button_size =
+            settings.button_size.clamp(*BUTTON_SIZE.start(), *BUTTON_SIZE.end());
+        for window in [&mut settings.window_wide, &mut settings.window_tall] {
+            let sane = |w: &[f32; 4]| {
+                w.iter().all(|v| (-0.01..=1.01).contains(v)) && w[2] > 0.05 && w[3] > 0.05
+            };
+            *window = window.filter(sane);
         }
         settings.hud.check();
         settings
@@ -357,6 +382,11 @@ mod tests {
         assert_eq!((hud.size, hud.opacity), (2.0, 0.0));
         assert_eq!(*hud.position_mut(Panel::Own, true), [1.0, 0.5]);
         assert_eq!(*hud.position_mut(Panel::Own, false), Positions::TALL.own);
+        let text = r#"{"button_size": 0, "window_wide": [0, 0, 7, 1], "window_tall": [0.1, 0, 0.5, 1]}"#;
+        std::fs::write(folder.join(FILE_NAME), text).unwrap();
+        let settings = Settings::load(&folder, Platform::Phone);
+        assert_eq!((settings.button_size, settings.window_wide), (0.5, None));
+        assert_eq!(settings.window_tall, Some([0.1, 0.0, 0.5, 1.0]));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -23,7 +23,7 @@ const OVERLAY: Duration = Duration::from_millis(33);
 const IDLE: Duration = Duration::from_millis(100);
 
 /// Points across the shorter side of a phone.
-const POINTS_ACROSS: f32 = 480.0;
+const POINTS_ACROSS: f32 = 600.0;
 
 /// Give up after this many frames in a row that could not be drawn.
 const MAX_FAILURES: u32 = 10;
@@ -103,8 +103,8 @@ struct Screen {
     window: (u64, [u32; 2], f32),
     fingers: Fingers,
     start: Instant,
-    /// Whether the surface and the button are shown.
-    shown: Option<(bool, bool)>,
+    /// Whether the surface and the button are shown, and how large the button is.
+    shown: Option<(bool, bool, f32)>,
     /// When to draw again if nothing happens.
     due: Instant,
     failures: u32,
@@ -122,7 +122,7 @@ pub fn run() {
                 Ok(pause) => wait(pause.saturating_sub(begin.elapsed()), screen.window.0),
                 Err(reason) => {
                     screen.release();
-                    screen.layer.show(false, false);
+                    screen.layer.show(false, false, 1.0);
                     SHARED.set_grab(Grab::Nothing);
                     return Err::<(), String>(reason);
                 }
@@ -202,6 +202,10 @@ impl Screen {
         if SHARED.take_tap() {
             self.app.toggle();
         }
+        if crate::take_reset() {
+            self.app.reset_layout();
+            self.due = begin;
+        }
         if SHARED.take_hold() {
             self.app.toggle_hud();
         }
@@ -213,9 +217,11 @@ impl Screen {
 
         let visible = self.app.is_visible();
         // The window has a button of its own for closing it.
-        let wanted = (visible, self.app.settings().button && !self.app.takes_input());
+        let settings = self.app.settings();
+        let button = settings.button && !self.app.takes_input();
+        let wanted = (visible, button, settings.button_size);
         if self.shown != Some(wanted) {
-            self.layer.show(wanted.0, wanted.1);
+            self.layer.show(wanted.0, wanted.1, wanted.2);
             self.shown = Some(wanted);
             self.due = begin;
         }

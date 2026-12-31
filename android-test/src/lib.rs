@@ -6,6 +6,7 @@
 //!
 //! - `race <file> <from> <seconds>` plays a part of a race
 //! - `leave` ends it
+//! - `menu <number>` chooses one of the plugin's items in the menu of Hachimi Edge
 #![cfg(target_os = "android")]
 
 #[path = "../../plugin/examples/host/unity.rs"]
@@ -23,11 +24,13 @@ use serde_json::Value;
 
 type Ready = unsafe extern "C" fn(*mut c_void);
 type Work = unsafe extern "C" fn();
+type Item = extern "C" fn(*mut c_void);
 
 static BASE: OnceLock<CString> = OnceLock::new();
 static FILES: OnceLock<PathBuf> = OnceLock::new();
 /// What the plugin wants to have done on the game's thread.
 static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
+static MENU: Mutex<Vec<Item>> = Mutex::new(Vec::new());
 static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[link(name = "log")]
@@ -50,7 +53,8 @@ unsafe extern "C" fn notify(message: *const c_char) -> bool {
 unsafe extern "C" fn base_dir() -> *const c_char {
     BASE.get().unwrap().as_ptr()
 }
-unsafe extern "C" fn menu_item(_: *const c_char, _: *mut c_void, _: *mut c_void) -> bool {
+unsafe extern "C" fn menu_item(_: *const c_char, item: Option<Item>, _: *mut c_void) -> bool {
+    MENU.lock().unwrap().extend(item);
     true
 }
 unsafe extern "C" fn on_ready(_: Option<Ready>, _: *mut c_void) -> bool {
@@ -131,6 +135,10 @@ fn game() {
                 ["leave"] => {
                     running = None;
                     unity::leave_race();
+                }
+                ["menu", number] => {
+                    let item = MENU.lock().unwrap()[number.parse::<usize>().unwrap()];
+                    item(std::ptr::null_mut());
                 }
                 _ => say("FAILED unknown command"),
             }

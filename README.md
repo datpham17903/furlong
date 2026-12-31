@@ -13,6 +13,22 @@ races from the game by itself; no other plugin is needed.
 > Android phone. The calculations were compared with hakuraku's own code. If
 > something does not work, see [Problems](#problems).
 
+## Demo
+
+The live overlay during a race:
+
+![Live overlay with standings, course, own umas and latest skills](docs/overlay.webp)
+
+| Results | Replay | Graphs |
+|---|---|---|
+| ![Results with skills, HP and support cards](docs/results.webp) | ![Replay](docs/replay.webp) | ![Speed, HP and skills over the race](docs/graphs.webp) |
+
+On a phone:
+
+<img src="docs/phone-overlay.webp" width="280" alt="Overlay on a phone"> <img src="docs/phone-results.webp" width="280" alt="Results on a phone">
+
+*The races are made up, and the track is a drawn background, not the game.*
+
 ## Installation on Windows
 
 You need Uma Musume for Windows and Hachimi Edge.
@@ -29,8 +45,7 @@ You need Uma Musume for Windows and Hachimi Edge.
 4. Start the game. Open the plugin with **F8**, or with *Furlong race analysis* in
    the menu of Hachimi Edge. *Settings* should say **Recording is ready**.
 
-To remove it, delete the entry and the DLL. If you used horseACT before, remove
-`horseACT.dll` from `load_libraries`; it is not needed.
+Note: Furlong does not work together with horseACT.
 
 ## Installation on Android
 
@@ -44,8 +59,12 @@ You need a 64-bit phone with Android 8 or newer, and
    screen.
    - **Tap** it to open the window. *Settings* should say **Recording is ready**.
    - **Hold** it to turn the overlay on or off.
-   - **Drag** it to where it is not in the way. It can be hidden in the settings;
+   - **Drag** it to where it is not in the way. It can be resized or hidden in the
+     settings;
      the menu of Hachimi Edge opens the window, too.
+
+Drag the title of the window to move it and its lower right corner to resize it. The
+settings have sliders for the size of the text, the button and the overlay.
 
 To remove it, take it off the list and patch the game again. If the settings of
 Hachimi Edge have a `load_libraries` entry that is not empty, add
@@ -128,6 +147,8 @@ other players, though, so think before you share them. Player ids are left out.
   Hachimi Edge's menu.
 - **A race is missing:** the game only sets up a race that it shows. Races that
   are skipped completely may not be recorded.
+- **The window is out of reach or has a useless size:** choose *Furlong: reset
+  layout* in the menu of Hachimi Edge. *Reset layout* in the settings does the same.
 - **The game crashes or closes by itself:** remove the plugin and please keep the
   log.
 

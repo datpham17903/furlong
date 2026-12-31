@@ -15,13 +15,15 @@ use crate::icons::{self, Icons};
 use crate::hud::{Clock, Hud};
 use crate::library::{Entry, Event, Library};
 use crate::settings::{
-    key_name, HudSettings, Panel, Platform, Settings, HUD_SIZE, KEYS, UI_SCALE,
+    key_name, HudSettings, Panel, Platform, Settings, BUTTON_SIZE, HUD_SIZE, KEYS, UI_SCALE,
 };
 use crate::theme::{self, muted, small, strong};
 use crate::view::RaceView;
 use crate::{breakdown, graph, replay, table};
 
 const HORSEACT_VERSION: &str = "1.1.7";
+const RESET_HELP: &str = "Puts the sizes and positions of the window, the overlay and the \
+     button back. The menu of Hachimi Edge has this, too, in case the window is out of reach.";
 const KNOWN_SIM_VERSION: i32 = 100_000_002;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +119,12 @@ pub struct App {
     hud_shown: Option<Instant>,
     /// Where the window was in the last frame, in points.
     rect: Option<Rect>,
+    /// Where it was before the player began to move or resize it.
+    settled: Option<Rect>,
+    /// Size of the window while a finger is resizing it.
+    resizing: Option<egui::Vec2>,
+    /// Counts how often the window was put back to its usual place.
+    resets: u32,
 }
 
 impl App {
@@ -147,6 +155,9 @@ impl App {
             styled: false,
             hud_shown: None,
             rect: None,
+            settled: None,
+            resizing: None,
+            resets: 0,
             save_error: None,
             saved: settings.clone(),
             settings,
@@ -384,30 +395,41 @@ impl App {
             return;
         }
         let screen = ctx.content_rect();
-        let size = (screen.size() - vec2(16.0, 16.0)).min(vec2(1260.0, 960.0)).max(vec2(200.0, 160.0));
+        let is_wide = screen.width() > screen.height();
+        let area = self.window_area(screen);
         let mut open = true;
         let window = egui::Window::new(RichText::new("Furlong").heading())
             // The game keeps turning its window. Each direction has its own place.
-            .id(egui::Id::new(("furlong", screen.width() > screen.height())))
+            .id(egui::Id::new(("furlong", is_wide, self.resets)))
             .open(&mut open)
-            .collapsible(false);
+            .collapsible(false)
+            .default_pos(area.min)
+            // Otherwise touching the contents would move the window, too.
+            .drag_area(egui::WindowDrag::TitleBar)
+            .constrain_to(screen);
+        let largest = screen.size() - vec2(4.0, 4.0);
+        let smallest = vec2(300.0, 220.0).min(largest);
+        let size = self.resizing.unwrap_or(area.size()).max(smallest).min(largest);
         let window = if self.is_phone() {
-            // Every bit of the screen is needed.
-            window.fixed_rect(screen.shrink(4.0))
+            // The edges are too thin for a finger, and wider ones would cover the
+            // button for closing. There is a grip instead.
+            // Without the first size, egui would make room for a larger window.
+            window.default_size(size).fixed_size(size)
         } else {
-            window
-                .default_size(size)
-                .default_pos(screen.center() - size / 2.0)
-                .min_size(vec2(300.0, 220.0).min(size))
-                .max_size(screen.size() - vec2(4.0, 4.0))
-                .constrain_to(screen)
+            window.default_size(area.size()).min_size(smallest).max_size(largest)
         };
         let window = window.show(ctx, |ui| {
             self.tabs(ui);
             ui.separator();
             self.content(ui);
+            if self.is_phone() {
+                if let Some(moved) = self.rect.and_then(|rect| grip(ui, rect)) {
+                    self.resizing = Some(size + moved);
+                }
+            }
         });
         self.rect = window.map(|w| w.response.rect);
+        self.remember_window(ctx, screen, is_wide);
         if !ctx.text_edit_focused() {
             // Buttons would keep the focus after a click, and with it the keys.
             ctx.memory_mut(|memory| {
@@ -418,6 +440,65 @@ impl App {
         }
         self.open &= open;
         self.save_settings();
+    }
+
+    /// Puts all sizes and positions back to what they were at first, and opens the
+    /// window. For when it has become impossible to use.
+    pub fn reset_layout(&mut self) {
+        let usual = Settings::usual(self.platform);
+        let settings = &mut self.settings;
+        (settings.window_wide, settings.window_tall) = (None, None);
+        settings.ui_scale = usual.ui_scale;
+        settings.button = usual.button;
+        settings.button_size = usual.button_size;
+        settings.hud.size = usual.hud.size;
+        settings.hud.reset_positions();
+        self.scale_input = self.settings.ui_scale;
+        self.settled = None;
+        // Under another name, egui knows nothing about the window any more.
+        self.resets += 1;
+        self.hud.arranging = false;
+        self.open = true;
+        self.save_settings();
+    }
+
+    /// Where the window opens.
+    fn window_area(&self, screen: Rect) -> Rect {
+        let is_wide = screen.width() > screen.height();
+        let saved = if is_wide { self.settings.window_wide } else { self.settings.window_tall };
+        if let Some([x, y, width, height]) = saved {
+            let min = screen.min + screen.size() * vec2(x, y);
+            return Rect::from_min_size(min, screen.size() * vec2(width, height));
+        }
+        let size = if self.is_phone() {
+            // Leaves some of the game visible, and room for moving the window.
+            screen.size() * if is_wide { vec2(0.70, 0.90) } else { vec2(0.90, 0.60) }
+        } else {
+            (screen.size() - vec2(16.0, 16.0)).min(vec2(1260.0, 960.0)).max(vec2(200.0, 160.0))
+        };
+        Rect::from_center_size(screen.center(), size)
+    }
+
+    /// Notes where the player has left the window.
+    fn remember_window(&mut self, ctx: &Context, screen: Rect, is_wide: bool) {
+        let Some(rect) = self.rect else { return };
+        let (down, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
+        if released {
+            let far = |a: egui::Pos2, b: egui::Pos2| a.distance(b) > 1.0;
+            if self.settled.is_some_and(|old| far(old.min, rect.min) || far(old.max, rect.max)) {
+                let (at, size) = ((rect.min - screen.min) / screen.size(), rect.size() / screen.size());
+                let place = Some([at.x, at.y, size.x, size.y]);
+                if is_wide {
+                    self.settings.window_wide = place;
+                } else {
+                    self.settings.window_tall = place;
+                }
+            }
+        }
+        if !down {
+            self.settled = Some(rect);
+            self.resizing = None;
+        }
     }
 
     fn show_hud(&mut self, ctx: &Context) {
@@ -653,6 +734,11 @@ impl App {
                     "Tap it to open and close this window, hold it to turn the overlay on or \
                      off, and drag it out of the way. Without it, use the menu of Hachimi Edge.",
                 ));
+                ui.horizontal(|ui| {
+                    ui.label("Size of the button");
+                    let size = egui::Slider::new(&mut self.settings.button_size, BUTTON_SIZE);
+                    ui.add(size.step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                });
             } else {
                 ui.horizontal(|ui| {
                     ui.label("Open and close with");
@@ -679,6 +765,16 @@ impl App {
                 if ui.button("Reset").clicked() {
                     self.scale_input = 1.0;
                     self.settings.ui_scale = 1.0;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(muted(if self.is_phone() {
+                    "Drag the title to move this window, and the lower right corner to resize it."
+                } else {
+                    "Drag the title to move this window, and an edge to resize it."
+                }));
+                if ui.button("Reset layout").on_hover_text(RESET_HELP).clicked() {
+                    self.reset_layout();
                 }
             });
             ui.add_space(10.0);
@@ -787,6 +883,22 @@ fn key_box(ui: &mut Ui, id: &str, key: &mut u16, taken: u16) {
             ui.selectable_value(key, code, name);
         }
     });
+}
+
+/// The lower right corner of a window, for resizing it with a finger. Returns how far
+/// it was dragged.
+fn grip(ui: &Ui, window: Rect) -> Option<egui::Vec2> {
+    let size = vec2(38.0, 38.0);
+    let area = Rect::from_min_size(window.max - size, size);
+    let response = ui.interact(area, ui.id().with("grip"), egui::Sense::drag());
+    let color = if response.dragged() { theme::ACCENT } else { theme::MUTED };
+    let painter = ui.ctx().layer_painter(ui.layer_id());
+    let corner = window.max - vec2(6.0, 6.0);
+    for length in [7.0, 13.0, 19.0] {
+        let line = [corner - vec2(length, 0.0), corner - vec2(0.0, length)];
+        painter.line_segment(line, egui::Stroke::new(2.0, color));
+    }
+    response.dragged().then(|| response.drag_delta())
 }
 
 fn empty(ui: &mut Ui, title: &str, text: &str) {
@@ -1004,6 +1116,119 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone without the phone.
+    struct Phone {
+        ctx: Context,
+        app: App,
+        time: f64,
+    }
+
+    impl Phone {
+        fn new(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("furlong-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut app = App::new(folder, Platform::Phone);
+            app.open = true;
+            let mut phone = Self { ctx: Context::default(), app, time: 0.0 };
+            phone.frames(6);
+            phone
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1333.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let _ = self.ctx.run_ui(input, |ui| app.show(ui.ctx()));
+        }
+
+        fn frames(&mut self, count: usize) {
+            for _ in 0..count {
+                self.frame(Vec::new());
+            }
+        }
+
+        fn rect(&self) -> Rect {
+            self.app.window_rect().unwrap()
+        }
+
+        fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let touch = |pos, phase| egui::Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(0),
+                phase,
+                pos,
+                force: None,
+            };
+            use egui::TouchPhase::{End, Move, Start};
+            let start = vec![touch(from, Start), egui::Event::PointerMoved(from), button(from, true)];
+            self.frame(start);
+            for step in 1..=10 {
+                let at = from + by * (step as f32 / 10.0);
+                self.frame(vec![touch(at, Move), egui::Event::PointerMoved(at)]);
+            }
+            let to = from + by;
+            self.frame(vec![touch(to, End), button(to, false), egui::Event::PointerGone]);
+            self.frames(4);
+        }
+    }
+
+    fn close(a: Rect, b: Rect) -> bool {
+        a.min.distance(b.min) < 3.0 && a.max.distance(b.max) < 3.0
+    }
+
+    #[test]
+    fn the_window_on_a_phone_can_be_moved_resized_and_reset() {
+        let mut phone = Phone::new("window");
+        let usual = phone.rect();
+        assert!((usual.center().x - 300.0).abs() < 2.0, "{usual:?}");
+        assert!((usual.width() - 540.0).abs() < 3.0, "{usual:?}");
+
+        phone.drag(usual.max - vec2(12.0, 12.0), vec2(-180.0, -300.0));
+        let small = phone.rect();
+        let expected = Rect::from_min_max(usual.min, usual.max - vec2(180.0, 300.0));
+        assert!(close(small, expected), "{small:?} {expected:?}");
+
+        phone.drag(small.min + vec2(80.0, 16.0), vec2(120.0, 400.0));
+        let moved = phone.rect();
+        assert!(close(moved, small.translate(vec2(120.0, 400.0))), "{moved:?}");
+
+        // Far beyond the edges it stays on the screen and can be used.
+        phone.drag(moved.min + vec2(80.0, 16.0), vec2(5000.0, 5000.0));
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1333.0));
+        assert!(screen.expand(1.0).contains_rect(phone.rect()), "{:?}", phone.rect());
+        phone.drag(phone.rect().max - vec2(12.0, 12.0), vec2(-5000.0, -5000.0));
+        let tiny = phone.rect();
+        assert!(tiny.width() >= 298.0 && tiny.height() >= 218.0, "{tiny:?}");
+
+        // It is still there after a restart.
+        let kept = Phone::new("window").rect();
+        assert!(close(kept, tiny), "{kept:?} {tiny:?}");
+
+        phone.app.settings.ui_scale = 2.5;
+        phone.app.open = false;
+        phone.app.reset_layout();
+        phone.frames(4);
+        assert!(close(phone.rect(), usual), "{:?}", phone.rect());
+        assert_eq!(phone.app.settings().ui_scale, 1.0);
+
+        // The button for closing is not covered by anything.
+        phone.drag(egui::pos2(usual.right() - 18.0, usual.top() + 17.0), vec2(0.0, 0.0));
+        assert!(!phone.app.open);
+        std::fs::remove_dir_all(&phone.app.folder).unwrap();
+    }
 
     #[test]
     fn versions_compare_by_number() {

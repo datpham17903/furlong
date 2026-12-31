@@ -32,7 +32,7 @@ import android.widget.TextView;
 public final class Layer implements Runnable, SurfaceHolder.Callback, View.OnTouchListener,
         Application.ActivityLifecycleCallbacks {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final int BUTTON_DP = 44;
+    private static final int BUTTON_DP = 38;
 
     /** The surface is ready, has another size, or is gone (null). */
     private static native void onSurface(Object surface, int width, int height, float density);
@@ -46,6 +46,7 @@ public final class Layer implements Runnable, SurfaceHolder.Callback, View.OnTou
     private static Layer current;
     private static boolean visible;
     private static boolean button = true;
+    private static float scale = 1f;
 
     private Activity activity;
     private SurfaceView surface;
@@ -68,9 +69,10 @@ public final class Layer implements Runnable, SurfaceHolder.Callback, View.OnTou
     }
 
     /** Shows or hides the surface and the button. Can be called on any thread. */
-    public static void show(boolean visible, boolean button) {
+    public static void show(boolean visible, boolean button, float scale) {
         Layer.visible = visible;
         Layer.button = button;
+        Layer.scale = scale;
         if (current != null) {
             MAIN.post(current);
         }
@@ -82,6 +84,17 @@ public final class Layer implements Runnable, SurfaceHolder.Callback, View.OnTou
         if (surface != null) {
             surface.setVisibility(visible ? View.VISIBLE : View.GONE);
             round.setVisibility(button ? View.VISIBLE : View.GONE);
+            float density = activity.getResources().getDisplayMetrics().density;
+            int size = Math.round(BUTTON_DP * scale * density);
+            ViewGroup.LayoutParams layout = round.getLayoutParams();
+            if (layout != null && layout.width != size) {
+                layout.width = size;
+                layout.height = size;
+                round.setLayoutParams(layout);
+                round.setTextSize(17 * scale);
+                // Back to its place, once it has the new size.
+                activity.getWindow().getDecorView().requestLayout();
+            }
         }
     }
 
@@ -101,11 +114,11 @@ public final class Layer implements Runnable, SurfaceHolder.Callback, View.OnTou
         activity.addContentView(surface, new FrameLayout.LayoutParams(all, all));
 
         float density = activity.getResources().getDisplayMetrics().density;
-        int size = Math.round(BUTTON_DP * density);
+        int size = Math.round(BUTTON_DP * scale * density);
         round = new TextView(activity);
         round.setText("F");
         round.setTextColor(Color.rgb(251, 191, 36));
-        round.setTextSize(20);
+        round.setTextSize(17 * scale);
         round.setTypeface(Typeface.DEFAULT_BOLD);
         round.setGravity(Gravity.CENTER);
         round.setContentDescription("Furlong");

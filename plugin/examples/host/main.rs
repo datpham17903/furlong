@@ -684,7 +684,7 @@ mod host {
         game.key(VK_F8);
         game.click(305, 62);
         game.frames(10);
-        game.click(100, 541);
+        game.click(100, 577);
         game.frames(30);
         game.save(output.join("8-arrange.png"));
         game.move_to(100, 430);
@@ -821,7 +821,7 @@ mod host {
         // arrives in two parts.
         game.click(305, 62);
         game.save(output.join("5-settings.png"));
-        game.click(200, 641);
+        game.click(200, 677);
         for unit in "Test \u{1f434}".encode_utf16() {
             game.post(WM_KEYDOWN, VK_PACKET.0 as usize, 1);
             game.frames(1);

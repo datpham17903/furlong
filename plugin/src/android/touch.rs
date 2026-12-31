@@ -112,8 +112,17 @@ pub struct Fingers {
 
 impl Fingers {
     /// Everything since the last call. `points` is the size of a pixel in points.
+    ///
+    /// Stops after a finger has come down, and leaves the rest for the next frame:
+    /// egui looks for what was touched at the last position of a frame, which may be
+    /// somewhere else already.
     pub fn take_events(&mut self, shared: &Shared, points: f32) -> Vec<Event> {
-        let touches = std::mem::take(&mut *lock(&shared.queue));
+        let touches: Vec<Touch> = {
+            let mut queue = lock(&shared.queue);
+            let down = queue.iter().position(|touch| touch.action == DOWN);
+            let count = down.map_or(queue.len(), |at| at + 1);
+            queue.drain(..count).collect()
+        };
         let mut events = Vec::new();
         for Touch { action, finger, x, y } in touches {
             let pos = pos2(x * points, y * points);

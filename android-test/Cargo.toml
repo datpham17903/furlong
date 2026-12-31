@@ -1,0 +1,16 @@
+[package]
+name = "furlong-android-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A stand-in for the game and Hachimi Edge on Android"
+publish = false
+
+[lib]
+name = "furlong_test"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+libc = "0.2"
+serde_json = "1"
